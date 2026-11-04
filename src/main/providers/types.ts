@@ -87,6 +87,12 @@ export interface Provider {
   writeConcurrencyLimit?(viaDirect: boolean): number
 
   /**
+   * Optional: a quick, read-only network check (DNS + TCP connect) used when connection
+   * failures pile up, so the log says what is unreachable. Returns one line of text.
+   */
+  diagnose?(): Promise<string>
+
+  /**
    * Optional: have the destination service fetch `url` itself instead of receiving
    * the bytes from us. Resolves true when the file was imported; false when the
    * caller should fall back to a normal upload (nothing is left behind in that case).

@@ -141,8 +141,8 @@ export class FrameIoProvider implements Provider {
   private async token(): Promise<string> {
     if (this.tokens && this.tokens.expiresAt > Date.now() + 60_000) return this.tokens.accessToken
     const refreshToken = this.currentRefreshToken ?? this.cfg.refreshToken
-    if (!refreshToken) throw authError('Not authorized — connect this Frame.io account first.')
-    if (this.authFailure && Date.now() - this.authFailure.at < 60_000) throw authError(this.authFailure.message)
+    if (!refreshToken) throw authError('Not authorized — connect this Frame.io account first.', this.connection.id)
+    if (this.authFailure && Date.now() - this.authFailure.at < 60_000) throw authError(this.authFailure.message, this.connection.id)
     // Many parallel transfers can hit an expired token at once. Share one refresh —
     // Adobe may rotate refresh tokens, so concurrent refreshes risk invalidating each other.
     if (!this.refreshing) {
@@ -164,7 +164,7 @@ export class FrameIoProvider implements Provider {
       if (/Token refresh failed \((400|401)\)/.test(msg)) {
         this.authFailure = { message: 'Frame.io login expired — open the Frame.io connection and sign in again, then retry.', at: Date.now() }
         log.error('connection', `Frame.io login was rejected (${msg.slice(0, 120)}) — the connection needs to be re-authorized`)
-        throw authError(this.authFailure.message)
+        throw authError(this.authFailure.message, this.connection.id)
       }
       throw err
     }
@@ -1078,9 +1078,10 @@ function parentOf(p: string): string {
   return p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : ''
 }
 
-function authError(message: string): Error {
-  const err = new Error(message) as Error & { code?: string }
+function authError(message: string, connectionId: string): Error {
+  const err = new Error(message) as Error & { code?: string; connectionId?: string }
   err.code = 'AUTH_EXPIRED'
+  err.connectionId = connectionId
   return err
 }
 

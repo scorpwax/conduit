@@ -20,6 +20,8 @@ import { Upload } from '@aws-sdk/lib-storage'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { NodeHttpHandler } from '@smithy/node-http-handler'
 import { readFileSync } from 'fs'
+import dns from 'dns'
+import net from 'net'
 import { caListWithFile } from '../tlsTrust'
 import type { Connection, FileEntry, ListResult, ConnectionTestResult, S3Config, TreeNode, FolderTreeResult, FolderSizeResult } from '@shared/types'
 import { isJunkEntryName } from '../junkFiles'
@@ -74,7 +76,7 @@ export class S3Provider implements Provider {
       // errors from Wasabi/S3 when chunked-transfer-encoded streams produce small tail chunks.
       requestStreamBufferSize: 256 * 1024,
       requestHandler: new NodeHttpHandler({
-        connectionTimeout: 10_000,
+        connectionTimeout: 20_000,
         socketTimeout: 0,
         httpsAgent: agent,
         httpAgent: agent as unknown as http.Agent
@@ -617,6 +619,36 @@ export class S3Provider implements Provider {
     if (idx < 0) return ''
     const up = trimmed.slice(0, idx)
     return up.length < root.length ? root : up
+  }
+
+  /** DNS + TCP-connect check of the storage endpoint, for the log when connections keep failing. */
+  async diagnose(): Promise<string> {
+    let host: string
+    let port = 443
+    try {
+      const u = new URL(this.cfg.endpoint || `https://s3.${this.cfg.region}.amazonaws.com`)
+      host = u.hostname
+      if (u.port) port = Number(u.port)
+      else if (u.protocol === 'http:') port = 80
+    } catch {
+      return 'endpoint is not a valid URL'
+    }
+    const t0 = Date.now()
+    let addr: string
+    try {
+      addr = (await dns.promises.lookup(host)).address
+    } catch (err) {
+      return `DNS lookup of ${host} failed (${(err as NodeJS.ErrnoException).code ?? (err as Error).message}) — this computer can't resolve the name (network, DNS or VPN problem)`
+    }
+    const dnsMs = Date.now() - t0
+    return await new Promise<string>((resolve) => {
+      const t1 = Date.now()
+      const sock = net.connect({ host: addr, port, timeout: 8000 })
+      const done = (msg: string): void => { sock.destroy(); resolve(msg) }
+      sock.once('connect', () => done(`${host} reachable — DNS ${dnsMs} ms, TCP connect ${Date.now() - t1} ms (the network path is fine; the problem is further up, e.g. throttling or too many open connections)`))
+      sock.once('timeout', () => done(`DNS ok (${addr}, ${dnsMs} ms) but TCP connect to ${host}:${port} timed out after 8 s — something between this computer and ${host} is dropping the connection (firewall, ISP or the endpoint)`))
+      sock.once('error', (err: NodeJS.ErrnoException) => done(`DNS ok (${addr}) but TCP connect to ${host}:${port} failed (${err.code ?? err.message})`))
+    })
   }
 
   async test(): Promise<ConnectionTestResult> {

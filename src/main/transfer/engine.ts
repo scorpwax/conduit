@@ -66,6 +66,9 @@ class TransferEngine extends EventEmitter {
   private autoRetryCount = new Map<string, number>()
   private autoRetrying = new Set<string>()
   private lastResourceLog = 0
+  /** Connections whose login was rejected: their files wait (not fail) until sign-in works again. */
+  private authHold = new Set<string>()
+  private authProbeTimer: ReturnType<typeof setInterval> | null = null
   /** Learned Frame.io remote-fetch speed (bytes/sec), used only for the progress estimate. */
   private directFetchBps = 20 * 1024 * 1024
   private seq = 0
@@ -428,6 +431,8 @@ class TransferEngine extends EventEmitter {
         (it) =>
           it.status === 'queued' &&
           !this.canceled.has(it.id) &&
+          !this.authHold.has(it.dest.connectionId) &&
+          !this.authHold.has(it.source.connectionId) &&
           (this.runningByDest.get(it.dest.connectionId) ?? 0) < this.destCap(it)
       )
       if (!next) break
@@ -451,9 +456,67 @@ class TransferEngine extends EventEmitter {
     this.pausedUntil = Date.now() + this.pauseMs
     log.warn('connection', `${this.netFailStreak} connection failures in a row — pausing the queue for ${secs}s to let the connection recover (files already running continue)`)
     if (this.pauseTimer) clearTimeout(this.pauseTimer)
+    void this.logConnectionCheck()
     this.pauseTimer = setTimeout(() => { this.pauseTimer = null; this.pump() }, this.pauseMs + 50)
     this.pauseMs = Math.min(this.pauseMs * 2, OUTAGE_PAUSE_MAX_MS)
     this.netFailStreak = 0
+  }
+
+  /** Log what's reachable right now, so a long run of timeouts can be told apart: network vs. server vs. Conduit. */
+  private async logConnectionCheck(): Promise<void> {
+    for (const [id, provider] of this.providers) {
+      if (!provider.diagnose) continue
+      try {
+        const name = await this.resolveConnName(id)
+        log.info('connection', `Connection check for "${name}": ${await provider.diagnose()}`)
+      } catch (err) {
+        log.warn('connection', `Connection check failed to run: ${(err as Error).message}`)
+      }
+    }
+  }
+
+  /** A connection's login was rejected: park its files (don't fail them) and watch for sign-in to work again. */
+  private holdForSignIn(connectionId: string): void {
+    if (this.authHold.has(connectionId)) return
+    this.authHold.add(connectionId)
+    void this.resolveConnName(connectionId).then((name) => {
+      log.error('connection', `"${name}" needs you to sign in again — its queued transfers are paused (not failed) and will resume by themselves once sign-in works`)
+      this.emit('auth-needed', connectionId, name)
+    })
+    for (const it of this.queue) {
+      if (it.status === 'queued' && (it.dest.connectionId === connectionId || it.source.connectionId === connectionId)) {
+        it.note = 'Paused — sign in again'
+        this.emit('update', [it])
+      }
+    }
+    if (!this.authProbeTimer) this.authProbeTimer = setInterval(() => void this.recheckHeld(), 60_000)
+  }
+
+  /** Try each held connection; release the ones that work again and resume their files. */
+  async recheckHeld(): Promise<void> {
+    for (const id of [...this.authHold]) {
+      try {
+        const provider = await getProvider(id)
+        const res = await provider.test()
+        if (!res.ok) continue
+      } catch {
+        continue
+      }
+      this.authHold.delete(id)
+      const name = await this.resolveConnName(id)
+      log.info('connection', `"${name}" is signed in again — resuming its queued transfers`)
+      for (const it of this.queue) {
+        if (it.status === 'queued' && it.note === 'Paused — sign in again') {
+          it.note = undefined
+          this.emit('update', [it])
+        }
+      }
+    }
+    if (this.authHold.size === 0 && this.authProbeTimer) {
+      clearInterval(this.authProbeTimer)
+      this.authProbeTimer = null
+    }
+    this.pump()
   }
 
   /** Put a failed item back in the queue after a pause, up to three times. Returns true if scheduled. */
@@ -641,6 +704,7 @@ class TransferEngine extends EventEmitter {
     // Immediate emit so the row shows "transferring" without waiting for first timer tick.
     this.emit('update', [item])
     this.startProgressTimer()
+    let requeued = false
 
     try {
       const source = await getProvider(item.source.connectionId)
@@ -748,6 +812,18 @@ class TransferEngine extends EventEmitter {
         const code = (err as { code?: string }).code
         const notReady = code === 'NOT_READY'
         const authExpired = code === 'AUTH_EXPIRED'
+        if (authExpired) {
+          // Not this file's fault: put it back in line and pause everything that needs this login.
+          const connId = (err as { connectionId?: string }).connectionId ?? item.dest.connectionId
+          this.holdForSignIn(connId)
+          item.status = 'queued'
+          item.error = undefined
+          item.note = 'Paused — sign in again'
+          item.bytesDone = 0
+          item.speed = undefined
+          requeued = true
+          return
+        }
         item.status = 'error'
         item.error = notReady ? `Skipped — ${(err as Error).message}` : (err as Error).message
         if (!notReady && !authExpired) {
@@ -767,7 +843,7 @@ class TransferEngine extends EventEmitter {
       }
     } finally {
       this.activeStreams.delete(item.id)
-      item.finishedAt = Date.now()
+      if (!requeued) item.finishedAt = Date.now()
       // Final emit so done/error/canceled status reaches the renderer immediately.
       this.emit('update', [item])
       this.scheduleEviction(item.id)

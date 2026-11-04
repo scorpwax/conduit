@@ -12,6 +12,15 @@ uses [Semantic Versioning](https://semver.org/): **MAJOR.MINOR.PATCH**
 
 _Work in progress lands here, then moves under a version heading on release._
 
+## [1.33.8] — 2026-11-04
+
+### Changed
+- **A rejected Frame.io login now pauses transfers instead of failing them** — when Frame.io refuses the saved login, the files that need it stay in the queue marked "Paused — sign in again" (they are not marked failed), a notification asks you to reconnect, and Conduit checks once a minute. As soon as the account is signed in again (or you save the reconnected connection) the paused files resume by themselves. Previously every queued file failed one after another.
+- **Wasabi/S3 connection timeout raised from 10 s to 20 s** — a busy network or a loaded server can need longer than 10 s to answer; each request is still retried automatically.
+
+### Added
+- **Connection check in the log** — when connection failures pile up and the queue pauses, Conduit now tests the storage endpoint (DNS lookup, then a TCP connect) and logs the result, so a log says whether this computer can't resolve the name, can't reach the server, or can reach it fine (meaning throttling or too many open connections).
+
 ## [1.33.7] — 2026-11-04
 
 ### Fixed

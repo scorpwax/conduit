@@ -623,7 +623,7 @@ const TransferRow = memo(function TransferRow({ item, onCancel, onRetry, waitEla
 								? `${item.note ?? 'Waiting for server'}${waitElapsed >= 1000 ? ` · ${formatDuration(waitElapsed)}` : ''}`
 								: formatSpeed(item.speed ?? fallbackSpeed)
 							: item.status === 'queued'
-								? '—'
+								? (item.note ?? '—')
 								: `${pct}%`}
 					</span>
 					{item.status === 'transferring' && !isWaiting && rowSpeedHistoryRef.current.length > 1 && (

@@ -187,6 +187,9 @@ const flushAdded = (): void => {
   addedFlushTimer = null
   sendToRenderer(IPC.evtTransferAdded, batch)
 }
+transferEngine.on('auth-needed', (_id: string, name: string) => {
+  showNotification('Conduit — sign-in needed', `"${name}" rejected the saved login. Its transfers are paused, not failed — reconnect the account in Conduit and they'll resume.`)
+})
 transferEngine.on('added', (items) => {
   pendingAdded.push(...items)
   if (addedFlushTimer === null) addedFlushTimer = setTimeout(flushAdded, 500)
@@ -395,6 +398,7 @@ function registerIpc(): void {
     const saved = await connectionStore.save(conn)
     invalidateProvider(conn.id)
     invalidateSearchCache(conn.id)
+    void transferEngine.recheckHeld() // a re-authorized connection resumes its paused files
     return saved
   })
 
