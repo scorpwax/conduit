@@ -187,6 +187,16 @@ export const connectionStore = {
     return sanitize(conn)
   },
 
+  /** Save a rotated OAuth refresh token (the provider got a new one from the auth server). */
+  async setRefreshToken(id: string, refreshToken: string): Promise<void> {
+    const state = await load()
+    if (!state.connections.some((c) => c.id === id)) return
+    const secrets = readSecrets(state, id)
+    secrets.refreshToken = refreshToken
+    state.secrets[id] = { enc: encrypt(JSON.stringify(secrets)) }
+    await persist()
+  },
+
   /**
    * Forget the saved OAuth refresh token for every connection of the given types,
    * so each one asks to be re-authorized. Connection names/settings are kept.

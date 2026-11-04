@@ -12,6 +12,19 @@ uses [Semantic Versioning](https://semver.org/): **MAJOR.MINOR.PATCH**
 
 _Work in progress lands here, then moves under a version heading on release._
 
+## [1.33.7] — 2026-11-04
+
+### Fixed
+- **Frame.io login expiring after about an hour** — Adobe hands back a new refresh token each time Conduit renews the login, but Conduit kept sending the original one, so the second renewal was refused (`Token refresh failed (400) access_denied`) and every later file failed, even after a restart. Conduit now uses the newest token and saves it. If Frame.io really does reject the login, files fail immediately with "Frame.io login expired — sign in again" instead of hammering Adobe, and are not retried automatically.
+- **One "folder not found" error switched off direct Wasabi → Frame.io transfers for the whole session**, sending every later file through the computer. A missing or just-created Frame.io folder is now looked up again (up to 4 tries, with a growing pause, re-creating the folder if it's really gone), and only a genuine "not allowed" answer turns direct transfers off — and that is logged.
+- **Too many files at once into Frame.io** — Frame.io uploads are now limited per destination, whatever Concurrent Transfers is set to: 5 files at once when sent through this computer, 8 when Frame.io fetches them directly from Wasabi. The rest wait in line and start as slots free up.
+
+### Added
+- **Connection-outage pause** — after 6 connection failures in a row with no success in between, Conduit pauses starting new files (60 s, doubling to 5 min) instead of failing the whole queue in minutes. Files already running continue.
+- **Automatic retries** — files that fail on a connection problem, throttling, a server error, a missing-folder blip or a memory spike are retried automatically up to 3 times (after 30 s, 2 min, 5 min). Login problems, skipped files, and "source changed" errors are not.
+- **Settings in the log** — the Settings → Transfers options (concurrent transfers, adaptive speed, direct transfers, clear/quit when done, low-bandwidth warning) are logged at startup, whenever they change, and at the start of every transfer, so any log file shows how Conduit was configured. Startup also logs the OS, CPU architecture and RAM.
+- **Crash trail** — Conduit logs memory use once a minute while transfers run, logs uncaught errors and crashed helper processes, and notes at the next start if the previous session didn't exit cleanly.
+
 ## [1.33.6] — 2026-10-29
 
 ### Fixed

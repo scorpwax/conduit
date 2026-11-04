@@ -129,18 +129,46 @@ export class FrameIoProvider implements Provider {
   }
 
   private refreshing: Promise<OAuthTokens> | null = null
+  /** The newest refresh token — Adobe may rotate it on every refresh, so never reuse the original. */
+  private currentRefreshToken: string | null = null
+  /** Set by the provider factory to save a rotated refresh token to the connection store. */
+  onRefreshTokenRotated?: (token: string) => Promise<void>
+  /** Set when Frame.io permanently rejects our login, so queued files fail fast instead of hammering Adobe. */
+  private authFailure: { message: string; at: number } | null = null
   private apiActive = 0
   private apiWaiters: Array<() => void> = []
 
   private async token(): Promise<string> {
     if (this.tokens && this.tokens.expiresAt > Date.now() + 60_000) return this.tokens.accessToken
-    if (!this.cfg.refreshToken) throw new Error('Not authorized — connect this Frame.io account first.')
+    const refreshToken = this.currentRefreshToken ?? this.cfg.refreshToken
+    if (!refreshToken) throw authError('Not authorized — connect this Frame.io account first.')
+    if (this.authFailure && Date.now() - this.authFailure.at < 60_000) throw authError(this.authFailure.message)
     // Many parallel transfers can hit an expired token at once. Share one refresh —
     // Adobe may rotate refresh tokens, so concurrent refreshes risk invalidating each other.
     if (!this.refreshing) {
-      this.refreshing = refreshTokens(FRAMEIO_OAUTH, this.cfg.refreshToken).finally(() => { this.refreshing = null })
+      this.refreshing = (async () => {
+        const t = await refreshTokens(FRAMEIO_OAUTH, refreshToken)
+        if (t.refreshToken && t.refreshToken !== refreshToken) {
+          this.currentRefreshToken = t.refreshToken
+          try { await this.onRefreshTokenRotated?.(t.refreshToken) } catch (err) {
+            log.warn('connection', `Could not save the renewed Frame.io login: ${(err as Error).message}`)
+          }
+        }
+        return t
+      })().finally(() => { this.refreshing = null })
     }
-    this.tokens = await this.refreshing
+    try {
+      this.tokens = await this.refreshing
+    } catch (err) {
+      const msg = (err as Error).message
+      if (/Token refresh failed \((400|401)\)/.test(msg)) {
+        this.authFailure = { message: 'Frame.io login expired — open the Frame.io connection and sign in again, then retry.', at: Date.now() }
+        log.error('connection', `Frame.io login was rejected (${msg.slice(0, 120)}) — the connection needs to be re-authorized`)
+        throw authError(this.authFailure.message)
+      }
+      throw err
+    }
+    this.authFailure = null
     return this.tokens.accessToken
   }
 
@@ -451,9 +479,6 @@ export class FrameIoProvider implements Provider {
     if (!parentNode) throw new Error(`Destination folder not found: ${parentPath}`)
     if (parentNode.kind === 'workspace') throw new Error('Open a project (or a folder inside it) to upload into — files cannot go directly in a workspace.')
     if (parentNode.kind === 'stack') throw new Error('Cannot upload into a Frame.io version stack — upload to its parent folder instead.')
-    const folderId = parentNode.kind === 'project'
-      ? (parentNode.rootFolderId ?? parentNode.id)
-      : parentNode.id
 
     if (!(size > 0)) {
       const err = new Error('Frame.io cannot store empty (0-byte) files') as Error & { code?: string }
@@ -461,12 +486,11 @@ export class FrameIoProvider implements Provider {
       throw err
     }
 
-    await this.uploadBody(accountId, folderId, p, name, body, size, onProgress)
+    await this.uploadBody(accountId, p, name, body, size, onProgress)
   }
 
   private async uploadBody(
     accountId: string,
-    folderId: string,
     p: string,
     name: string,
     body: Readable,
@@ -476,9 +500,10 @@ export class FrameIoProvider implements Provider {
     const mediaType = mediaMime(name)
 
     // Step 1: Create the file placeholder and get presigned S3 upload URLs
-    const createRes = await this.req<FioResponse<FioAsset>>(
-      'POST',
-      `/v4/accounts/${accountId}/folders/${folderId}/files`,
+    const createRes = await this.postToFolder<FioResponse<FioAsset>>(
+      accountId,
+      parentOf(p),
+      '/files',
       { data: { name, file_size: size, media_type: mediaType } }
     )
     const fileId = createRes.data.id
@@ -579,6 +604,15 @@ export class FrameIoProvider implements Provider {
     await this.confirmUpload(accountId, fileId, name)
   }
 
+  /**
+   * Frame.io rate-limits API calls and every file uploads as 5 parallel parts, so more than a
+   * handful of relayed files at once only adds timeouts and memory use. Direct (Frame.io-fetched)
+   * transfers cost this computer almost nothing, so they can run more at once.
+   */
+  writeConcurrencyLimit(viaDirect: boolean): number {
+    return viaDirect && !this.remoteUploadUnavailable ? 8 : 5
+  }
+
   /** Set once Frame.io rejects remote uploads outright (e.g. not enabled), so we stop trying. */
   private remoteUploadUnavailable = false
 
@@ -603,19 +637,24 @@ export class FrameIoProvider implements Provider {
     await this.ensureFolder(parentPath)
     const parentNode = this.nodes.get(parentPath)
     if (!parentNode || parentNode.kind === 'workspace' || parentNode.kind === 'stack') return false
-    const folderId = parentNode.kind === 'project' ? (parentNode.rootFolderId ?? parentNode.id) : parentNode.id
 
     let fileId: string
     try {
-      const res = await this.req<FioResponse<FioAsset>>(
-        'POST',
-        `/v4/accounts/${accountId}/folders/${folderId}/files/remote_upload`,
+      const res = await this.postToFolder<FioResponse<FioAsset>>(
+        accountId,
+        parentPath,
+        '/files/remote_upload',
         { data: { name, source_url: url } }
       )
       fileId = res.data.id
     } catch (err) {
       const msg = (err as Error).message
-      if (/\b(403|404|405)\b/.test(msg)) this.remoteUploadUnavailable = true
+      // Only a real "not allowed / not supported" answer switches direct transfers off. A 404 that
+      // says an entity wasn't found is a stale or missing folder, which says nothing about the feature.
+      if (/\b(403|405)\b/.test(msg) || (/\b404\b/.test(msg) && !/Entity with ID|not found/i.test(msg))) {
+        this.remoteUploadUnavailable = true
+        log.warn('transfer', 'Frame.io rejected remote uploads for this account — direct transfers are off until Conduit restarts')
+      }
       log.warn('transfer', `Frame.io remote upload not available for "${name}" (${msg.replace(/https?:\/\/\S+/g, '<url>')}) — falling back to normal upload`)
       return false
     }
@@ -711,6 +750,30 @@ export class FrameIoProvider implements Provider {
    *   - in a workspace → a new project
    *   - in a project / folder → a new folder
    */
+  /**
+   * POST to /folders/{id}{suffix} for the folder at `parentPath`. A folder that was just created
+   * (or renamed/moved elsewhere) can briefly answer 404 "not found" even though we hold its id,
+   * so on that error: forget the cached id, re-list the parent (re-creating the folder if it's
+   * really gone) and try again, up to 4 times with a growing pause.
+   */
+  private async postToFolder<T>(accountId: string, parentPath: string, suffix: string, body: unknown): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      await this.ensureFolder(parentPath)
+      const node = this.nodes.get(parentPath)
+      if (!node) throw new Error(`Destination folder not found: ${parentPath}`)
+      const folderId = node.kind === 'project' ? (node.rootFolderId ?? node.id) : node.id
+      try {
+        return await this.req<T>('POST', `/v4/accounts/${accountId}/folders/${folderId}${suffix}`, body)
+      } catch (err) {
+        const msg = (err as Error).message
+        if (attempt >= 3 || !/\b404\b/.test(msg) || !/Entity with ID|not found/i.test(msg)) throw err
+        log.warn('transfer', `Frame.io couldn't find the destination folder "${parentPath}" yet — checking it again (attempt ${attempt + 2} of 4)`)
+        await sleep(1000 * 2 ** attempt)
+        this.nodes.delete(parentPath)
+      }
+    }
+  }
+
   /** Folder paths currently being resolved/created, so parallel transfers share one creation. */
   private folderOps = new Map<string, Promise<void>>()
 
@@ -1011,6 +1074,16 @@ async function readSlice(path: string, start: number, len: number): Promise<Buff
 const UPLOAD_MEMORY_BUDGET = 384 * 1024 * 1024
 
 /** Byte budget shared by every in-flight Frame.io chunk, across all transfers. */
+function parentOf(p: string): string {
+  return p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : ''
+}
+
+function authError(message: string): Error {
+  const err = new Error(message) as Error & { code?: string }
+  err.code = 'AUTH_EXPIRED'
+  return err
+}
+
 class ByteBudget {
   private waiters: Array<{ n: number; run: () => void }> = []
   constructor(private free: number, private readonly total: number) {}

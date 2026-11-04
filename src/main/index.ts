@@ -1,5 +1,6 @@
 import { app, session, shell, BrowserWindow, ipcMain, dialog, nativeImage, Notification, Tray, Menu, powerSaveBlocker } from 'electron'
-import { promises as fs } from 'fs'
+import { promises as fs, unlinkSync } from 'fs'
+import os from 'os'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { execFile } from 'child_process'
@@ -11,7 +12,7 @@ import { runSearch, cancelSearch, cancelAllSearches, invalidateSearchCache } fro
 import { syncStore } from './syncStore'
 import { syncEngine } from './sync/engine'
 import { logger, log } from './logger'
-import { getSettings, updateSettings } from './settings'
+import { getSettings, updateSettings, describeTransferSettings } from './settings'
 import { connectionStore } from './store'
 import { invalidateProvidersOfType, getProvider, createProvider, invalidateProvider, closeAllProviders, getActiveConnectionIds } from './providers'
 import { listDrives } from './drives'
@@ -1061,6 +1062,9 @@ function registerIpc(): void {
     if (patch.logRetentionDays !== undefined) await logger.prune(settings.logRetentionDays)
     if (patch.transferConcurrency !== undefined) transferEngine.setConcurrency(settings.transferConcurrency)
     if (patch.adaptiveConnectionSpeed !== undefined) transferEngine.setAdaptive(settings.adaptiveConnectionSpeed ?? false)
+    if (patch.directCloudTransfer !== undefined) transferEngine.setDirectEnabled(settings.directCloudTransfer !== false)
+    const TRANSFER_KEYS = ['transferConcurrency', 'adaptiveConnectionSpeed', 'directCloudTransfer', 'clearTransfersAfterComplete', 'quitAfterTransfer', 'lowBandwidthWarning', 'lowBandwidthThresholdBps']
+    if (TRANSFER_KEYS.some((k) => k in patch)) log.info('app', `Transfer settings changed: ${describeTransferSettings(settings, transferEngine.getEffectiveConcurrency())}`)
     return settings
   })
 
@@ -1428,7 +1432,11 @@ app.whenReady().then(async () => {
   await logger.prune(settings.logRetentionDays)
   transferEngine.setConcurrency(settings.transferConcurrency)
   transferEngine.setAdaptive(settings.adaptiveConnectionSpeed ?? false)
+  transferEngine.setDirectEnabled(settings.directCloudTransfer !== false)
   log.info('app', `Conduit ${app.getVersion()} started`)
+  log.info('app', `System: ${process.platform} ${os.release()} (${process.arch}), ${Math.round(os.totalmem() / 2 ** 30)} GB RAM, Electron ${process.versions.electron}`)
+  log.info('app', `Transfer settings: ${describeTransferSettings(settings)}`)
+  await reportPreviousSession()
 
   // Start scheduled syncs
   scheduleSync()
@@ -1500,6 +1508,39 @@ async function promptQuit(): Promise<void> {
   void unmountAll()
   app.quit()
 }
+
+// ── Crash trail ──────────────────────────────────────────────────────────────
+// A crash from running out of memory leaves nothing in the log, so: drop a marker file
+// while running and delete it on a clean quit. If it's still there at the next start, the
+// last session ended abnormally — say so, along with the last resource reading.
+function runMarkerPath(): string {
+  return join(app.getPath('userData'), 'running.marker')
+}
+
+async function reportPreviousSession(): Promise<void> {
+  try {
+    const prev = await fs.readFile(runMarkerPath(), 'utf-8')
+    log.warn('app', `The previous Conduit session did not exit cleanly (started ${prev.trim()}) — it likely crashed or was force-quit; see the "Resources" lines above for memory use before it ended`)
+  } catch {
+    // no marker → previous session quit normally (or first run)
+  }
+  try { await fs.writeFile(runMarkerPath(), new Date().toISOString(), 'utf-8') } catch { /* best effort */ }
+}
+
+function clearRunMarker(): void {
+  try { unlinkSync(runMarkerPath()) } catch { /* best effort */ }
+}
+
+process.on('uncaughtException', (err) => {
+  log.error('app', `Uncaught exception in the main process: ${err?.stack ?? err}`)
+})
+process.on('unhandledRejection', (reason) => {
+  log.error('app', `Unhandled promise rejection: ${(reason as Error)?.stack ?? String(reason)}`)
+})
+app.on('child-process-gone', (_e, details) => {
+  log.error('app', `${details.type} process gone (${details.reason}, exit code ${details.exitCode})`)
+})
+app.on('will-quit', clearRunMarker)
 
 // before-quit fires on Cmd+Q and the app-menu Quit item, BEFORE any window's
 // 'close' event — so it's the first (and for Cmd+Q, only) chance to prompt.

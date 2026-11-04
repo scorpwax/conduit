@@ -270,7 +270,7 @@ export function SettingsModal({ onClose, onDownloadDirChange, showHidden, onTogg
             <div className="settings-row settings-row-indent">
               <div className="settings-label">
                 <span>Concurrent Transfers</span>
-                <span className="settings-hint">Number of files transferred at the same time</span>
+                <span className="settings-hint">Number of files transferred at the same time. Frame.io uploads are limited to 5 at once (8 for direct Wasabi → Frame.io) however high this is set.</span>
               </div>
               <select
                 className="input settings-select"

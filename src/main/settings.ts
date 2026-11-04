@@ -38,3 +38,20 @@ export async function updateSettings(patch: Partial<AppSettings>): Promise<AppSe
   await fs.writeFile(filePath(), JSON.stringify(cache, null, 2), 'utf-8')
   return cache
 }
+
+/** One-line summary of the Settings → Transfers options, for the activity log. */
+export function describeTransferSettings(s: AppSettings, effectiveConcurrency?: number): string {
+  const on = (v: boolean | undefined, dflt: boolean): string => ((v ?? dflt) ? 'on' : 'off')
+  const concurrency = effectiveConcurrency !== undefined && effectiveConcurrency !== s.transferConcurrency
+    ? `${s.transferConcurrency} (running at ${effectiveConcurrency} after adaptive back-off)`
+    : String(s.transferConcurrency)
+  return [
+    `concurrentTransfers=${concurrency}`,
+    `adaptive=${on(s.adaptiveConnectionSpeed, false)}`,
+    `directWasabiToFrameio=${on(s.directCloudTransfer, true)}`,
+    `clearTransfersWhenComplete=${on(s.clearTransfersAfterComplete, false)}`,
+    `quitAfterTransfer=${on(s.quitAfterTransfer, false)}`,
+    `lowBandwidthWarning=${on(s.lowBandwidthWarning, true)}` +
+      ((s.lowBandwidthWarning ?? true) ? ` (below ${Math.round((s.lowBandwidthThresholdBps ?? 1_000_000) / 1000)} KB/s)` : '')
+  ].join(', ')
+}

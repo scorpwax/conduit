@@ -1,6 +1,6 @@
 import { EventEmitter } from 'events'
 import type { Readable } from 'stream'
-import { getSettings } from '../settings'
+import { getSettings, describeTransferSettings } from '../settings'
 import type { TransferItem, TransferRequest } from '@shared/types'
 import { getProvider, type Provider } from '../providers'
 import { connectionStore } from '../store'
@@ -13,6 +13,16 @@ const ADAPTIVE_WINDOW_MS = 60_000
 const ADAPTIVE_FAILURE_THRESHOLD = 3
 const ADAPTIVE_RECOVERY_COOLDOWN_MS = 45_000
 const ADAPTIVE_RECOVERY_STEP_MS = 20_000
+
+// Errors worth retrying automatically after a pause: dropped/slow connections, throttling,
+// server hiccups, a briefly-missing destination folder, or a memory spike.
+const TRANSIENT_ERROR_RE = /timeout|timed out|ETIMEDOUT|ECONNRESET|ECONNABORTED|EPIPE|EHOSTUNREACH|ENOTFOUND|EAI_AGAIN|socket hang up|network|\b(429|500|502|503|504)\b|allocate memory|Entity with ID/i
+const AUTO_RETRY_DELAYS_MS = [30_000, 120_000, 300_000]
+// After this many connection failures in a row (with no success in between) the queue pauses.
+const OUTAGE_FAILURE_STREAK = 6
+const OUTAGE_PAUSE_START_MS = 60_000
+const OUTAGE_PAUSE_MAX_MS = 300_000
+const RESOURCE_LOG_MS = 60_000
 
 function fmtBytes(bytes: number): string {
   if (!bytes || bytes < 0) return '0 B'
@@ -42,6 +52,20 @@ class TransferEngine extends EventEmitter {
   private activeStreams = new Map<string, import('stream').Readable>()
   private running = 0
   private concurrency = 5
+  /** Files running per destination connection, for per-destination caps (e.g. Frame.io). */
+  private runningByDest = new Map<string, number>()
+  /** Providers seen at enqueue time, so pump() can look up a destination's cap synchronously. */
+  private providers = new Map<string, Provider>()
+  private directEnabled = true
+  /** Queue pause after repeated connection failures. */
+  private pausedUntil = 0
+  private pauseMs = OUTAGE_PAUSE_START_MS
+  private netFailStreak = 0
+  private pauseTimer: ReturnType<typeof setTimeout> | null = null
+  /** Automatic retries used so far, keyed by destination (the item id changes on manual retry). */
+  private autoRetryCount = new Map<string, number>()
+  private autoRetrying = new Set<string>()
+  private lastResourceLog = 0
   /** Learned Frame.io remote-fetch speed (bytes/sec), used only for the progress estimate. */
   private directFetchBps = 20 * 1024 * 1024
   private seq = 0
@@ -62,6 +86,17 @@ class TransferEngine extends EventEmitter {
     this.baseConcurrency = Math.max(1, Math.min(20, n))
     if (!this.backedOff) this.concurrency = this.baseConcurrency
     this.pump()
+  }
+
+  /** Mirror the "Direct Wasabi → Frame.io" setting so pump() can size per-destination caps. */
+  setDirectEnabled(enabled: boolean): void {
+    this.directEnabled = enabled
+    this.pump()
+  }
+
+  /** Effective concurrency right now (adaptive back-off may have lowered it). */
+  getEffectiveConcurrency(): number {
+    return this.concurrency
   }
 
   /** Enable/disable Adaptive Connection Speed (persisted by caller). */
@@ -128,8 +163,19 @@ class TransferEngine extends EventEmitter {
         return
       }
       this.maybeAdaptiveRecover()
+      this.logResources(active.length)
       this.emit('update', active)
     }, 250)
+  }
+
+  /** Once a minute while transfers run, note memory use — so a crash leaves a trail to read. */
+  private logResources(running: number): void {
+    const now = Date.now()
+    if (now - this.lastResourceLog < RESOURCE_LOG_MS) return
+    this.lastResourceLog = now
+    const m = process.memoryUsage()
+    const queued = this.queue.filter((it) => it.status === 'queued').length
+    log.info('app', `Resources: memory ${fmtBytes(m.rss)} (heap ${fmtBytes(m.heapUsed)}, buffers ${fmtBytes(m.external + m.arrayBuffers)}); ${running} transferring, ${queued} waiting`)
   }
 
   private stopProgressTimer(): void {
@@ -167,6 +213,12 @@ class TransferEngine extends EventEmitter {
       log.error('transfer', `Cannot resolve providers: ${(err as Error).message}`)
       return
     }
+    this.providers.set(req.sourceConnectionId, source)
+    this.providers.set(req.destConnectionId, dest)
+    this.directEnabled = (await getSettings()).directCloudTransfer !== false
+    // Record the Settings → Transfers options with every transfer, so a log file on its own
+    // shows how Conduit was configured (the startup line may be in an older log).
+    log.info('transfer', `Transfer settings: ${describeTransferSettings(await getSettings(), this.concurrency)}`)
 
     const pending: TransferItem[] = []
     let flushTimer: ReturnType<typeof setTimeout> | null = null
@@ -288,7 +340,7 @@ class TransferEngine extends EventEmitter {
   private scheduleEviction(id: string): void {
     setTimeout(() => {
       const item = this.byId.get(id)
-      if (!item || item.status === 'queued' || item.status === 'transferring') return
+      if (!item || item.status === 'queued' || item.status === 'transferring' || this.autoRetrying.has(id)) return
       const idx = this.queue.indexOf(item)
       if (idx >= 0) this.queue.splice(idx, 1)
       this.byId.delete(id)
@@ -360,16 +412,74 @@ class TransferEngine extends EventEmitter {
     )
   }
 
+  /** The most files that may run at once to this item's destination (Infinity = no extra cap). */
+  private destCap(item: TransferItem): number {
+    const dest = this.providers.get(item.dest.connectionId)
+    if (!dest?.writeConcurrencyLimit) return Infinity
+    const src = this.providers.get(item.source.connectionId)
+    const viaDirect = !!(src?.getDownloadUrl && dest.importFromUrl && this.directEnabled && !item.resumeFromOffset)
+    return dest.writeConcurrencyLimit(viaDirect)
+  }
+
   private pump(): void {
+    if (Date.now() < this.pausedUntil) return
     while (this.running < this.concurrency) {
-      const next = this.queue.find((it) => it.status === 'queued' && !this.canceled.has(it.id))
+      const next = this.queue.find(
+        (it) =>
+          it.status === 'queued' &&
+          !this.canceled.has(it.id) &&
+          (this.runningByDest.get(it.dest.connectionId) ?? 0) < this.destCap(it)
+      )
       if (!next) break
       this.running += 1
+      const destId = next.dest.connectionId
+      this.runningByDest.set(destId, (this.runningByDest.get(destId) ?? 0) + 1)
       void this.run(next).finally(() => {
         this.running -= 1
+        this.runningByDest.set(destId, Math.max(0, (this.runningByDest.get(destId) ?? 1) - 1))
         this.pump()
       })
     }
+  }
+
+  /** Count a connection-type failure; after a run of them with no success, pause the queue. */
+  private noteConnectionFailure(message: string): void {
+    if (!ADAPTIVE_ERROR_RE.test(message)) return
+    this.netFailStreak += 1
+    if (this.netFailStreak < OUTAGE_FAILURE_STREAK || Date.now() < this.pausedUntil) return
+    const secs = Math.round(this.pauseMs / 1000)
+    this.pausedUntil = Date.now() + this.pauseMs
+    log.warn('connection', `${this.netFailStreak} connection failures in a row — pausing the queue for ${secs}s to let the connection recover (files already running continue)`)
+    if (this.pauseTimer) clearTimeout(this.pauseTimer)
+    this.pauseTimer = setTimeout(() => { this.pauseTimer = null; this.pump() }, this.pauseMs + 50)
+    this.pauseMs = Math.min(this.pauseMs * 2, OUTAGE_PAUSE_MAX_MS)
+    this.netFailStreak = 0
+  }
+
+  /** Put a failed item back in the queue after a pause, up to three times. Returns true if scheduled. */
+  private scheduleAutoRetry(item: TransferItem): boolean {
+    const key = `${item.dest.connectionId}|${item.dest.path}`
+    const used = this.autoRetryCount.get(key) ?? 0
+    if (used >= AUTO_RETRY_DELAYS_MS.length) return false
+    const delay = AUTO_RETRY_DELAYS_MS[used]
+    this.autoRetryCount.set(key, used + 1)
+    this.autoRetrying.add(item.id)
+    item.error = `${item.error} — retrying automatically in ${Math.round(delay / 1000)}s (attempt ${used + 2} of ${AUTO_RETRY_DELAYS_MS.length + 1})`
+    log.info('transfer', `Will retry "${item.name}" automatically in ${Math.round(delay / 1000)}s (attempt ${used + 2} of ${AUTO_RETRY_DELAYS_MS.length + 1})`)
+    setTimeout(() => {
+      this.autoRetrying.delete(item.id)
+      if (this.byId.get(item.id) !== item || item.status !== 'error') return // canceled, cleared or retried by hand
+      item.status = 'queued'
+      item.error = undefined
+      item.bytesDone = 0
+      item.speed = undefined
+      item.resumeFromOffset = undefined
+      item.startedAt = undefined
+      item.finishedAt = undefined
+      this.emit('update', [item])
+      this.pump()
+    }, delay)
+    return true
   }
 
   /**
@@ -535,6 +645,8 @@ class TransferEngine extends EventEmitter {
     try {
       const source = await getProvider(item.source.connectionId)
       const dest = await getProvider(item.dest.connectionId)
+      this.providers.set(item.source.connectionId, source)
+      this.providers.set(item.dest.connectionId, dest)
 
       // Direct cloud → cloud: when the destination can fetch from a URL (Frame.io) and the
       // source can mint one (S3/Wasabi), the destination pulls the file itself — nothing
@@ -596,6 +708,8 @@ class TransferEngine extends EventEmitter {
         }
         item.status = 'done'
         item.bytesDone = item.bytesTotal
+        this.netFailStreak = 0
+        this.pauseMs = OUTAGE_PAUSE_START_MS
 
         // Cross-connection move: delete the source file now that it's safely copied.
         if (item.deleteSourceAfter) {
@@ -631,10 +745,15 @@ class TransferEngine extends EventEmitter {
         // A provider flags files that exist but can't be fetched yet (e.g. a Frame.io
         // file still processing) with code NOT_READY: skip it with a warning, keep the
         // batch moving, and don't treat it as a connection problem. Retry still works.
-        const notReady = (err as { code?: string }).code === 'NOT_READY'
+        const code = (err as { code?: string }).code
+        const notReady = code === 'NOT_READY'
+        const authExpired = code === 'AUTH_EXPIRED'
         item.status = 'error'
         item.error = notReady ? `Skipped — ${(err as Error).message}` : (err as Error).message
-        if (!notReady) this.recordAdaptiveFailure(item.error)
+        if (!notReady && !authExpired) {
+          this.recordAdaptiveFailure(item.error)
+          this.noteConnectionFailure(item.error)
+        }
         const [srcName, dstName] = await Promise.all([
           this.resolveConnName(item.source.connectionId),
           this.resolveConnName(item.dest.connectionId)
@@ -644,6 +763,7 @@ class TransferEngine extends EventEmitter {
           route: `${srcName} → ${dstName}`,
           bytes: item.bytesTotal
         })
+        if (!notReady && !authExpired && TRANSIENT_ERROR_RE.test(item.error ?? '')) this.scheduleAutoRetry(item)
       }
     } finally {
       this.activeStreams.delete(item.id)

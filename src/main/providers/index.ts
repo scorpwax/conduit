@@ -76,6 +76,16 @@ export async function getProvider(connectionId: string): Promise<Provider> {
 
   const provider = createProvider(conn)
   cache.set(connectionId, { provider, signature: sig })
+  if (provider instanceof FrameIoProvider) {
+    // Adobe may hand back a new refresh token on every refresh. Save it, and re-key the cache
+    // entry so saving doesn't look like a config change and discard this (busy) provider.
+    provider.onRefreshTokenRotated = async (token: string): Promise<void> => {
+      await connectionStore.setRefreshToken(connectionId, token)
+      const fresh = await connectionStore.getResolved(connectionId)
+      const entry = cache.get(connectionId)
+      if (fresh && entry && entry.provider === provider) entry.signature = signature(fresh)
+    }
+  }
   return provider
 }
 

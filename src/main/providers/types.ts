@@ -80,6 +80,13 @@ export interface Provider {
   getDownloadUrl?(path: string, ttlSeconds: number): Promise<string>
 
   /**
+   * Optional: the most files that should be written to this destination at once, whatever the
+   * user's global Concurrent Transfers setting is. `viaDirect` is true when the file will be
+   * fetched by the destination itself (nothing passes through this computer), which is cheap.
+   */
+  writeConcurrencyLimit?(viaDirect: boolean): number
+
+  /**
    * Optional: have the destination service fetch `url` itself instead of receiving
    * the bytes from us. Resolves true when the file was imported; false when the
    * caller should fall back to a normal upload (nothing is left behind in that case).
