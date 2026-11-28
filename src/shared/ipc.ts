@@ -23,6 +23,7 @@ export const IPC = {
   fsRename: 'fs:rename',
   fsPreview: 'fs:preview',
   fsRevealFile: 'fs:revealFile',
+  fsSetLabel: 'fs:setLabel',
 
   transferCheckConflicts: 'transfer:checkConflicts',
   transferEnqueue: 'transfer:enqueue',

@@ -5,7 +5,7 @@ import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { execFile } from 'child_process'
 import { IPC } from '@shared/ipc'
-import type { Connection, TransferRequest, Bookmark, LogEntry, AppSettings, UiState, TreeNode, FolderTreeResult, FolderContentsResult, SyncTask, SyncPreviewItem, VerifyItem, VerifyResult, VerifyProgress, FolderSizeResult } from '@shared/types'
+import type { ColorLabel, Connection, TransferRequest, Bookmark, LogEntry, AppSettings, UiState, TreeNode, FolderTreeResult, FolderContentsResult, SyncTask, SyncPreviewItem, VerifyItem, VerifyResult, VerifyProgress, FolderSizeResult } from '@shared/types'
 import { BUILTIN_LOCAL, BUILTIN_LOCAL_ID } from '@shared/builtin'
 import type { SearchContext, SearchRequest, SearchResult, SearchOpenInPane } from '@shared/search'
 import { runSearch, cancelSearch, cancelAllSearches, invalidateSearchCache } from './search'
@@ -16,6 +16,7 @@ import { getSettings, updateSettings, describeTransferSettings } from './setting
 import { connectionStore } from './store'
 import { invalidateProvidersOfType, getProvider, createProvider, invalidateProvider, closeAllProviders, getActiveConnectionIds } from './providers'
 import { listDrives } from './drives'
+import { getLabels, setLabels } from './labels'
 import { mountS3, unmountAll } from './rclone'
 import { transferEngine } from './transfer/engine'
 import { verifyEngine } from './verify'
@@ -479,7 +480,23 @@ function registerIpc(): void {
   ipcMain.handle(IPC.fsList, async (_e, args: { connectionId: string; path: string }) => {
     const provider = await getProvider(args.connectionId)
     void connectionStore.touch(args.connectionId)
-    return provider.list(args.path)
+    const result = await provider.list(args.path)
+    try {
+      const isLocal = provider.connection.type === 'local'
+      const labels = await getLabels(args.connectionId, isLocal, result.entries.map((e) => e.path))
+      for (const e of result.entries) {
+        const l = labels.get(e.path)
+        if (l) e.label = l
+      }
+    } catch {
+      // Labels are cosmetic — never fail a listing over them.
+    }
+    return result
+  })
+
+  ipcMain.handle(IPC.fsSetLabel, async (_e, args: { connectionId: string; paths: string[]; label: ColorLabel | null }) => {
+    const provider = await getProvider(args.connectionId)
+    await setLabels(args.connectionId, provider.connection.type === 'local', args.paths, args.label)
   })
 
   ipcMain.handle(IPC.fsStat, async (_e, args: { connectionId: string; path: string }) => {

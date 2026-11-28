@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 export type ContextMenuItem =
   | { separator: true }
   | { label: string; danger?: boolean; disabled?: boolean; onClick: () => void }
+  | { label: string; disabled?: boolean; submenu: ContextMenuItem[] }
 
 interface Props {
   x: number
@@ -43,6 +44,8 @@ export function ContextMenu({ x, y, items, onClose }: Props): JSX.Element {
         {items.map((item, i) =>
           'separator' in item ? (
             <div key={i} className="ctx-sep" />
+          ) : 'submenu' in item ? (
+            <SubMenu key={i} item={item} onClose={onClose} />
           ) : (
             <div
               key={i}
@@ -59,5 +62,59 @@ export function ContextMenu({ x, y, items, onClose }: Props): JSX.Element {
         )}
       </div>
     </>
+  )
+}
+
+function SubMenu({ item, onClose }: { item: { label: string; disabled?: boolean; submenu: ContextMenuItem[] }; onClose: () => void }): JSX.Element {
+  const [open, setOpen] = useState(false)
+  const [flip, setFlip] = useState(false)
+  const [shiftUp, setShiftUp] = useState(0)
+  const rowRef = useRef<HTMLDivElement>(null)
+  const subRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open || !rowRef.current || !subRef.current) return
+    const row = rowRef.current.getBoundingClientRect()
+    const sub = subRef.current.getBoundingClientRect()
+    setFlip(row.right + sub.width > window.innerWidth - 8)
+    setShiftUp(Math.max(0, row.top + sub.height - (window.innerHeight - 8)))
+  }, [open])
+
+  return (
+    <div
+      ref={rowRef}
+      className={`ctx-item ctx-has-sub ${item.disabled ? 'disabled' : ''}`}
+      onMouseEnter={() => !item.disabled && setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
+      {item.label}
+      <span className="ctx-chevron">▸</span>
+      {open && (
+        <div
+          ref={subRef}
+          className={`ctx-menu ctx-sub ${flip ? 'flip' : ''}`}
+          style={{ top: -5 - shiftUp }}
+        >
+          {item.submenu.map((sub, j) =>
+            'separator' in sub ? (
+              <div key={j} className="ctx-sep" />
+            ) : 'submenu' in sub ? null : (
+              <div
+                key={j}
+                className={`ctx-item ${sub.danger ? 'danger' : ''} ${sub.disabled ? 'disabled' : ''}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (sub.disabled) return
+                  sub.onClick()
+                  onClose()
+                }}
+              >
+                {sub.label}
+              </div>
+            )
+          )}
+        </div>
+      )}
+    </div>
   )
 }

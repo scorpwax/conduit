@@ -24,7 +24,8 @@ import type {
   VerifyItem,
   VerifyProgress,
   VerifyResult,
-  FolderSizeResult
+  FolderSizeResult,
+  ColorLabel
 } from '../shared/types'
 import type {
   SearchRequest,
@@ -69,6 +70,8 @@ const api = {
       ipcRenderer.invoke(IPC.fsList, { connectionId, path }),
     stat: (connectionId: string, path: string): Promise<FileEntry> =>
       ipcRenderer.invoke(IPC.fsStat, { connectionId, path }),
+    setLabel: (connectionId: string, paths: string[], label: ColorLabel | null): Promise<void> =>
+      ipcRenderer.invoke(IPC.fsSetLabel, { connectionId, paths, label }),
     drives: (): Promise<DriveInfo[]> => ipcRenderer.invoke(IPC.fsDrives),
     parent: (connectionId: string, path: string): Promise<string | null> =>
       ipcRenderer.invoke(IPC.fsParent, { connectionId, path }),

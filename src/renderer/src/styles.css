@@ -1401,6 +1401,11 @@ select {
     background: rgba(244, 63, 94, 0.14);
 }
 
+.ctx-has-sub { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 16px }
+.ctx-chevron { opacity: 0.6; font-size: 11px }
+.ctx-sub { position: absolute; left: 100%; margin-left: 2px; white-space: nowrap }
+.ctx-sub.flip { left: auto; right: 100%; margin-left: 0; margin-right: 2px }
+
 .ctx-sep {
     height: 1px;
     background: var(--border);
@@ -5375,3 +5380,16 @@ kbd {
 .sw-notice {
     color: var(--accent-2);
 }
+
+/* Color labels (Finder tags / Conduit labels) */
+.lbl-red { --lbl: #ff453a }
+.lbl-orange { --lbl: #ff9f0a }
+.lbl-yellow { --lbl: #ffd60a }
+.lbl-green { --lbl: #30d158 }
+.lbl-blue { --lbl: #0a84ff }
+.lbl-purple { --lbl: #bf5af2 }
+.lbl-gray { --lbl: #98989d }
+.file-row.lbl { background: color-mix(in srgb, var(--lbl) 16%, transparent) }
+.file-row.lbl:hover { background: color-mix(in srgb, var(--lbl) 26%, transparent) }
+.file-row.lbl.selected { background: color-mix(in srgb, var(--lbl) 30%, var(--accent-soft)) }
+.lbl-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--lbl); margin-right: 6px; flex: none }

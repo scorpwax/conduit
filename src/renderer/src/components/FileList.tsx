@@ -4,6 +4,17 @@ import { BUILTIN_LOCAL_ID } from '@shared/builtin'
 import { computeMultipartPartSize } from '@shared/transferConstants'
 import type { PaneState } from '../store'
 import { useStore } from '../store'
+import type { ColorLabel } from '@shared/types'
+
+const COLOR_LABELS: { id: ColorLabel; name: string; dot: string }[] = [
+  { id: 'red', name: 'Red', dot: '🔴' },
+  { id: 'orange', name: 'Orange', dot: '🟠' },
+  { id: 'yellow', name: 'Yellow', dot: '🟡' },
+  { id: 'green', name: 'Green', dot: '🟢' },
+  { id: 'blue', name: 'Blue', dot: '🔵' },
+  { id: 'purple', name: 'Purple', dot: '🟣' },
+  { id: 'gray', name: 'Gray', dot: '⚪' }
+]
 import { formatBytes, formatBytesBinary, formatDate, fileIcon, fileType } from '../lib/format'
 import { setDrag, clearDrag, getDrag } from '../lib/drag'
 import { confirmDialog, promptDialog, choiceDialog } from '../lib/dialog'
@@ -700,6 +711,22 @@ export function FileList({ pane, filter, folderSizes, setFolderSizes, fetchFolde
     }
     items.push({ label: 'Add to Favorites', onClick: () => doAddFavorite(entry) })
 
+    // Color labels (Finder tags for local files on macOS; Conduit-only elsewhere)
+    items.push({ separator: true })
+    const labelTargets = (): string[] =>
+      (pane.selection.includes(entry.path) ? selectedEntries() : [entry]).map((t) => t.path)
+    items.push({
+      label: 'Color Label',
+      submenu: [
+        ...COLOR_LABELS.map((c) => ({
+          label: `${c.dot} ${c.name}${entry.label === c.id ? ' ✓' : ''}`,
+          onClick: () => void applyLabel(labelTargets(), c.id)
+        })),
+        { separator: true as const },
+        { label: 'Remove Color Label', disabled: !entry.label, onClick: () => void applyLabel(labelTargets(), null) }
+      ]
+    })
+
     // Group 2: edit actions
     items.push({ separator: true })
     items.push({ label: 'Select All', onClick: () => setSelection(pane.id, rows.map((r) => r.entry.path)) })
@@ -737,6 +764,16 @@ export function FileList({ pane, filter, folderSizes, setFolderSizes, fetchFolde
     items.push({ label: 'Delete', danger: true, onClick: () => void doDelete(entry) })
 
     return items
+  }
+
+  async function applyLabel(paths: string[], label: ColorLabel | null): Promise<void> {
+    if (!pane.connectionId) return
+    try {
+      await window.conduit.fs.setLabel(pane.connectionId, paths, label)
+    } catch (err) {
+      window.alert(`Couldn't set the color label: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    await refreshPane(pane.id)
   }
 
   function doCopyPath(entry: FileEntry): void {
@@ -1177,7 +1214,8 @@ export function FileList({ pane, filter, folderSizes, setFolderSizes, fetchFolde
                 selected.has(entry.path) ? 'selected' : '',
                 entry.hidden ? 'hidden' : '',
                 dropDir === entry.path ? 'selected' : '',
-                busyVerb ? 'row-busy' : ''
+                busyVerb ? 'row-busy' : '',
+                entry.label ? `lbl lbl-${entry.label}` : ''
               ].join(' ')}
               draggable={!isBusy}
               onClick={(e) => !isBusy && onRowClick(e, entry, i)}
@@ -1224,6 +1262,7 @@ export function FileList({ pane, filter, folderSizes, setFolderSizes, fetchFolde
                 ) : (
                   <span className="ficon">{fileIcon(entry.name, entry.kind)}</span>
                 )}
+                {entry.label && <span className={`lbl-dot lbl-${entry.label}`} aria-hidden />}
                 <span className="label">{entry.name}{busyVerb ? ` — ${busyVerb}…` : ''}</span>
               </div>
               {columns.map((col) => (

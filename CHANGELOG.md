@@ -12,6 +12,13 @@ uses [Semantic Versioning](https://semver.org/): **MAJOR.MINOR.PATCH**
 
 _Work in progress lands here, then moves under a version heading on release._
 
+## [1.34.0] — 2026-11-28
+
+### Added
+- **Color labels** — right-click any file or folder (or a selection) → pick Red, Orange, Yellow, Green, Blue, Purple or Gray (or Remove Color Label). The row is tinted and gets a colored dot.
+  - **macOS local files use your real Finder tags**: colors set in Finder show up in Conduit, and colors set in Conduit appear in Finder. Other tags on the file are left alone.
+  - **Everywhere else** (Windows/Linux local files, Wasabi/S3, SFTP, etc.) labels are stored by Conduit on this computer only — Explorer has no color tags to read — and don't follow a file if it's renamed or moved outside Conduit.
+
 ## [1.33.8] — 2026-11-04
 
 ### Changed

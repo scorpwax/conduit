@@ -146,6 +146,9 @@ export interface FolderSizeResult {
 }
 
 /** A single file or folder listing entry, normalized across all connection types. */
+/** Finder-style color label. */
+export type ColorLabel = 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple' | 'gray'
+
 export interface FileEntry {
   /** Display name (basename). */
   name: string
@@ -163,6 +166,8 @@ export interface FileEntry {
   storageClass?: string | null
   /** S3/Wasabi ETag — a lighter-weight integrity signal than a full checksum. */
   etag?: string | null
+  /** Color label: the Finder tag (macOS local files) or a Conduit-side label. */
+  label?: ColorLabel | null
 }
 
 export interface ListResult {

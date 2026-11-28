@@ -85,10 +85,10 @@ of when things landed.
   persisted per-pane or globally similar to pane widths. Shipped with a Name-column
   floor width (still flexes to fill extra space), double-click-to-fit-content, and
   spreadsheet-style gridlines/hover to match.
-- **Color-coded files/folders** — right-click → color label, tints the whole row for
+- **✅ COMPLETE v1.34.0 – Color-coded files/folders** — right-click → color label, tints the whole row for
   quick visual scanning (like Finder tags). Local-only for now (stored per-machine,
   not synced to the connection/provider).
-- **Colored folders (read native Finder tags)** — read a file/folder's actual macOS
+- **✅ COMPLETE v1.34.0 – Colored folders (read native Finder tags)** — read a file/folder's actual macOS
   color tag (macOS Tahoe only) and tint the row to match, instead of requiring a
   separate Conduit-only label like the item above. Would need to read the tag from
   the filesystem (extended attribute) rather than storing Conduit's own color state.
