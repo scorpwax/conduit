@@ -12,6 +12,11 @@ uses [Semantic Versioning](https://semver.org/): **MAJOR.MINOR.PATCH**
 
 _Work in progress lands here, then moves under a version heading on release._
 
+## [1.35.0] — 2026-12-09
+
+### Added
+- **Item Count column** — shows how many files are inside each folder (recursive, hidden OS junk files excluded). Turn it on or off under Settings → Explorer Columns. Like Size, click a folder's “—” to calculate it (or use “calculate all” in the status bar); works on local drives, Wasabi/S3 and Frame.io.
+
 ## [1.34.0] — 2026-11-28
 
 ### Added

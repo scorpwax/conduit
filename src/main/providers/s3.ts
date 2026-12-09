@@ -24,7 +24,7 @@ import dns from 'dns'
 import net from 'net'
 import { caListWithFile } from '../tlsTrust'
 import type { Connection, FileEntry, ListResult, ConnectionTestResult, S3Config, TreeNode, FolderTreeResult, FolderSizeResult } from '@shared/types'
-import { isJunkEntryName } from '../junkFiles'
+import { isJunkEntryName, isHiddenJunkEntryName } from '../junkFiles'
 import { computeMultipartPartSize } from '@shared/transferConstants'
 import type { Provider, WalkOptions } from './types'
 
@@ -450,6 +450,7 @@ export class S3Provider implements Provider {
     const prefix = path.replace(/^\/+/, '').replace(/\/$/, '') + '/'
     let totalSize = 0
     let junkBytes = 0
+    let fileCount = 0
     let latestMs = 0
     let ContinuationToken: string | undefined
     try {
@@ -462,6 +463,8 @@ export class S3Provider implements Provider {
           totalSize += size
           const name = (obj.Key ?? '').split('/').pop() ?? ''
           if (isJunkEntryName(name)) junkBytes += size
+          // Folder placeholder keys ("a/b/") aren't files.
+          if (name && !isHiddenJunkEntryName(name, process.platform)) fileCount++
           const ms = obj.LastModified?.getTime() ?? 0
           if (ms > latestMs) latestMs = ms
         }
@@ -470,7 +473,7 @@ export class S3Provider implements Provider {
     } catch {
       return null
     }
-    return { size: totalSize, junkBytes, latestModified: latestMs > 0 ? new Date(latestMs).toISOString() : null }
+    return { size: totalSize, junkBytes, fileCount, latestModified: latestMs > 0 ? new Date(latestMs).toISOString() : null }
   }
 
   /**

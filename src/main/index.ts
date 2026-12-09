@@ -860,6 +860,7 @@ function registerIpc(): void {
         if (!provider.getLocalRoot) return null
         let size = 0
         let junkBytes = 0
+        let fileCount = 0
         if (process.platform === 'darwin' || process.platform === 'linux') {
           const { execFile } = await import('child_process')
           const { promisify } = await import('util')
@@ -891,6 +892,7 @@ function registerIpc(): void {
             size += n
             const base = line.slice(sep + 1).split(/[/\\]/).pop() ?? ''
             if (isJunkEntryName(base)) junkBytes += n
+            if (!isHiddenJunkEntryName(base, process.platform)) fileCount++
           }
         } else {
           // Windows: pure-Node recursive walk.
@@ -902,7 +904,10 @@ function registerIpc(): void {
               const p = `${dir}\\${e.name}`
               let entrySize = 0
               if (e.isDirectory()) entrySize = await dirSize(p)
-              else if (e.isFile()) entrySize = (await fsP.stat(p)).size
+              else if (e.isFile()) {
+                entrySize = (await fsP.stat(p)).size
+                if (!isHiddenJunkEntryName(e.name, process.platform)) fileCount++
+              }
               total += entrySize
               if (isJunkEntryName(e.name)) junkBytes += entrySize
             }
@@ -910,7 +915,7 @@ function registerIpc(): void {
           }
           size = await dirSize(args.path)
         }
-        return { size, junkBytes, latestModified: null }
+        return { size, junkBytes, fileCount, latestModified: null }
       } catch {
         return null
       }

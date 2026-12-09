@@ -52,6 +52,7 @@ const COLUMN_DEFS: Record<FileListColumnKey, { label: string; sortKey?: SortKey;
   size: { label: 'Size', sortKey: 'size', defaultWidth: 92 },
   type: { label: 'Type', sortKey: 'type', defaultWidth: 84 },
   modified: { label: 'Modified', sortKey: 'modified', defaultWidth: 150 },
+  itemCount: { label: 'Item Count', defaultWidth: 100 },
   created: { label: 'Created', defaultWidth: 150 },
   path: { label: 'Path', defaultWidth: 220 },
   storageClass: { label: 'Storage Class', defaultWidth: 120 },
@@ -94,6 +95,9 @@ function cellString(
       if (entry.modified) return formatDate(entry.modified)
       if (isDir && fsz && typeof fsz === 'object' && fsz.latestModified) return formatDate(fsz.latestModified)
       return '—'
+    case 'itemCount':
+      if (!isDir) return ''
+      return fsz && typeof fsz === 'object' && fsz.fileCount !== undefined ? fsz.fileCount.toLocaleString() : '—'
     case 'created':
       return entry.created ? formatDate(entry.created) : '—'
     case 'path':
@@ -129,6 +133,11 @@ function renderCell(
       if (entry.modified) return formatDate(entry.modified)
       if (isDir && fsz && typeof fsz === 'object' && fsz.latestModified) return formatDate(fsz.latestModified)
       return '—'
+    case 'itemCount':
+      if (!isDir) return null
+      if (fsz === 'loading') return '…'
+      if (fsz && typeof fsz === 'object' && fsz.fileCount !== undefined) return fsz.fileCount.toLocaleString()
+      return <span style={{ color: 'var(--text-faint)', cursor: 'pointer' }}>—</span>
     case 'created':
       return entry.created ? formatDate(entry.created) : '—'
     case 'path':
@@ -1270,13 +1279,13 @@ export function FileList({ pane, filter, folderSizes, setFolderSizes, fetchFolde
                   key={col.key}
                   className={`file-col file-col-${col.key}`}
                   onClick={
-                    col.key === 'size' && isDir
+                    (col.key === 'size' || col.key === 'itemCount') && isDir
                       ? (e) => { e.stopPropagation(); if (pane.connectionId) fetchFolderSize(pane.connectionId, entry.path) }
                       : undefined
                   }
                   title={
-                    col.key === 'size' && isDir && pane.connectionId && !folderSizes[connPathKey(pane.connectionId, entry.path)]
-                      ? 'Click to calculate size'
+                    (col.key === 'size' || col.key === 'itemCount') && isDir && pane.connectionId && !folderSizes[connPathKey(pane.connectionId, entry.path)]
+                      ? 'Click to calculate'
                       : undefined
                   }
                 >

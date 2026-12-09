@@ -952,6 +952,7 @@ export class FrameIoProvider implements Provider {
 
     // BFS across all root folders, accumulating file sizes.
     let totalSize = 0
+    let fileCount = 0
     let latestMs = 0
     const queue: Array<{ id: string; stack?: boolean }> = rootFolderIds.map(id => ({ id }))
 
@@ -968,6 +969,7 @@ export class FrameIoProvider implements Provider {
             queue.push({ id: asset.id, stack: true })
           } else {
             totalSize += asset.file_size ?? 0
+            fileCount++
             const ms = asset.updated_at ? new Date(asset.updated_at).getTime() : 0
             if (ms > latestMs) latestMs = ms
           }
@@ -975,7 +977,7 @@ export class FrameIoProvider implements Provider {
       }))
     }
 
-    return { size: totalSize, junkBytes: 0, latestModified: latestMs > 0 ? new Date(latestMs).toISOString() : null }
+    return { size: totalSize, junkBytes: 0, fileCount, latestModified: latestMs > 0 ? new Date(latestMs).toISOString() : null }
   }
 
   async exists(path: string): Promise<boolean> {

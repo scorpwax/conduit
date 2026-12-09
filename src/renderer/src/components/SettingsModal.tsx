@@ -7,6 +7,7 @@ const EXPLORER_COLUMNS: { key: FileListColumnKey; label: string; hint?: string }
   { key: 'size', label: 'Size' },
   { key: 'type', label: 'Type' },
   { key: 'modified', label: 'Modified' },
+  { key: 'itemCount', label: 'Item Count', hint: 'Files inside each folder (click a folder\'s count to calculate)' },
   { key: 'created', label: 'Created', hint: 'File/folder creation date' },
   { key: 'path', label: 'Full Path' },
   { key: 'storageClass', label: 'Storage Class', hint: 'S3/Wasabi only — e.g. STANDARD, GLACIER' },

@@ -143,6 +143,8 @@ export interface FolderSizeResult {
    * foreign filesystem) can be told apart from an actual missing-content gap.
    */
   junkBytes: number
+  /** Number of files anywhere inside the folder (recursive; hidden OS junk excluded). */
+  fileCount?: number
 }
 
 /** A single file or folder listing entry, normalized across all connection types. */
@@ -295,7 +297,7 @@ export interface AppSettings {
 }
 
 /** Explorer file-list column keys, in default left-to-right order after Name. */
-export type FileListColumnKey = 'size' | 'type' | 'modified' | 'created' | 'path' | 'storageClass' | 'etag'
+export type FileListColumnKey = 'size' | 'type' | 'modified' | 'created' | 'path' | 'storageClass' | 'etag' | 'itemCount'
 
 // ── Sync ─────────────────────────────────────────────────────────────────────
 
