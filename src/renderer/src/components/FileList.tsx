@@ -1301,6 +1301,7 @@ export function FileList({ pane, filter, folderSizes, setFolderSizes, fetchFolde
       {moveToEntry && pane.connectionId && (
         <MoveToModal
           sourceConnectionId={pane.connectionId}
+          sourcePath={pane.path}
           entries={moveToEntry}
           onMove={async (destConnectionId, destDir, moveId) => {
             if (!pane.connectionId) return
@@ -1443,8 +1444,10 @@ function formatSize(bytes: number): string {
 }
 
 // ── Move To Modal ─────────────────────────────────────────────────────────────
-function MoveToModal({ sourceConnectionId, entries, onMove, onClose }: {
+function MoveToModal({ sourceConnectionId, sourcePath, entries, onMove, onClose }: {
   sourceConnectionId: string
+  /** Folder the items are being moved out of — the picker opens here. */
+  sourcePath: string
   entries: FileEntry[]
   onMove: (destConnectionId: string, destDir: string, moveId: string) => Promise<void>
   onClose: () => void
@@ -1498,9 +1501,10 @@ function MoveToModal({ sourceConnectionId, entries, onMove, onClose }: {
 
   return destConn ? (
     <FolderBrowserModal
+      key={destConn.id}
       connectionId={destConn.id}
       connectionName={destConn.name}
-      initialPath=""
+      initialPath={destConn.id === sourceConnectionId ? sourcePath : ''}
       headerSlot={connPickerSlot}
       onSelect={(path) => setPickedPath(path)}
       onClose={onClose}
