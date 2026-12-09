@@ -12,6 +12,14 @@ uses [Semantic Versioning](https://semver.org/): **MAJOR.MINOR.PATCH**
 
 _Work in progress lands here, then moves under a version heading on release._
 
+## [1.36.0] — 2026-12-09
+
+### Changed
+- **Moving files/folders on Wasabi/S3 is now a server-side move.** Moves within the same bucket (drag-and-drop into a folder, or right-click → Move to…) use Wasabi's own copy instead of downloading every file to your computer and re-uploading it, so they take seconds or minutes instead of however long the data takes to travel your connection twice. Originals are only deleted after every copy succeeds, so a failure part-way leaves the source untouched.
+
+### Added
+- **Progress bar in the Move to… window** for same-connection moves, showing which item is being moved (e.g. 2/3) and the overall percentage.
+
 ## [1.35.0] — 2026-12-09
 
 ### Added

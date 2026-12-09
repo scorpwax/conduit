@@ -127,6 +127,18 @@ export interface Provider {
   checksum?(path: string, multipart?: { partSizeBytes: number }): Promise<string | null>
 
   /**
+   * Move a file or folder to a new full path without streaming its data through
+   * this machine (e.g. S3/Wasabi server-side copy + delete). Optional — when
+   * absent, callers fall back to read → write → delete.
+   */
+  move?(
+    srcPath: string,
+    destPath: string,
+    kind: 'file' | 'directory',
+    onProgress?: (done: number, total: number) => void
+  ): Promise<void>
+
+  /**
    * Return the total byte size of all objects under a folder path, plus the
    * most-recent modification date among them. Null when not supported.
    */

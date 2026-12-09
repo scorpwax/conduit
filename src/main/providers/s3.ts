@@ -326,6 +326,74 @@ export class S3Provider implements Provider {
     }
   }
 
+  /**
+   * Server-side move: CopyObject/UploadPartCopy each object to its new key,
+   * then delete the originals. Nothing is downloaded or re-uploaded. Originals
+   * are only deleted once EVERY copy has succeeded, so a failure part-way
+   * leaves the source intact (worst case: some extra copies at the destination).
+   */
+  async move(
+    srcPath: string,
+    destPath: string,
+    kind: 'file' | 'directory',
+    onProgress?: (done: number, total: number) => void
+  ): Promise<void> {
+    const srcKey = srcPath.replace(/^\/+/, '').replace(/\/+$/, '')
+    const dstKey = destPath.replace(/^\/+/, '').replace(/\/+$/, '')
+
+    if (kind === 'file') {
+      onProgress?.(0, 1)
+      await this.copyObject(srcKey, dstKey)
+      await this.client.send(new DeleteObjectCommand({ Bucket: this.cfg.bucket, Key: srcKey }))
+      onProgress?.(1, 1)
+      return
+    }
+
+    const srcPrefix = srcKey + '/'
+    const dstPrefix = dstKey + '/'
+
+    // Collect every key first (see delete()/rename(): never modify while paginating).
+    const objects: { key: string; size: number }[] = []
+    let ContinuationToken: string | undefined
+    do {
+      const res = await this.client.send(
+        new ListObjectsV2Command({ Bucket: this.cfg.bucket, Prefix: srcPrefix, ContinuationToken })
+      )
+      for (const o of res.Contents ?? []) if (o.Key) objects.push({ key: o.Key, size: o.Size ?? 0 })
+      ContinuationToken = res.IsTruncated ? res.NextContinuationToken : undefined
+    } while (ContinuationToken)
+
+    // Copy with modest concurrency. Includes the folder's own "name/" marker
+    // object, if any, so empty folders move too.
+    // Progress is weighted by bytes (+1 per object so zero-byte markers count).
+    // The delete pass is the final slice, so the bar only hits 100% when done.
+    const copyTotal = objects.reduce((sum, o) => sum + o.size + 1, 0)
+    const total = copyTotal + objects.length
+    let done = 0
+    onProgress?.(0, total)
+    const CONCURRENCY = 8
+    let next = 0
+    const worker = async (): Promise<void> => {
+      while (next < objects.length) {
+        const o = objects[next++]
+        await this.copyObject(o.key, dstPrefix + o.key.slice(srcPrefix.length), o.size)
+        done += o.size + 1
+        onProgress?.(done, total)
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, objects.length) }, worker))
+
+    // Make sure the destination shows up as a folder even if the source had no marker.
+    if (!objects.some((o) => o.key === srcPrefix)) await this.mkdir(dstKey)
+
+    for (let i = 0; i < objects.length; i += 1000) {
+      const batch = objects.slice(i, i + 1000).map((o) => ({ Key: o.key }))
+      await this.client.send(new DeleteObjectsCommand({ Bucket: this.cfg.bucket, Delete: { Objects: batch } }))
+      done += batch.length
+      onProgress?.(done, total)
+    }
+  }
+
   /** Build a CopySource that keeps path separators but escapes each segment. */
   private copySource(key: string): string {
     return `${this.cfg.bucket}/${key.split('/').map(encodeURIComponent).join('/')}`

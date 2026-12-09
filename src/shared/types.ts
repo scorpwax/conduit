@@ -418,6 +418,19 @@ export interface VerifyItem {
   label: string
 }
 
+/** Progress of an in-app "move to folder" operation (same-connection moves). */
+export interface MoveProgress {
+  moveId: string
+  /** 1-based index of the item being moved, and how many items in total. */
+  current: number
+  count: number
+  /** Name of the item being moved. */
+  name: string
+  /** Progress within the current item (bytes, or object-weighted bytes). */
+  done: number
+  total: number
+}
+
 export interface VerifyProgress {
   runId: string
   done: number

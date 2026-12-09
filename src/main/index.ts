@@ -632,7 +632,7 @@ function registerIpc(): void {
 
   ipcMain.handle(
     IPC.fsMoveToDir,
-    async (_e, { connectionId, paths, destDir }: { connectionId: string; paths: string[]; destDir: string }) => {
+    async (_e, { connectionId, paths, destDir, moveId }: { connectionId: string; paths: string[]; destDir: string; moveId?: string }) => {
       const provider = await getProvider(connectionId)
       const connType = provider.connection.type
 
@@ -652,9 +652,13 @@ function registerIpc(): void {
         await provider.delete(srcPath, 'directory')
       }
 
-      for (const srcPath of paths) {
+      for (const [idx, srcPath] of paths.entries()) {
         const name = srcPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? srcPath
         const destPath = provider.join(destDir, name)
+        const emit = (done: number, total: number): void => {
+          if (moveId) sendToRenderer(IPC.evtMoveProgress, { moveId, current: idx + 1, count: paths.length, name, done, total })
+        }
+        emit(0, 1)
 
         // Dropping a folder onto itself (or one of its own descendants) resolves to
         // a destination inside the source — e.g. dragging "Foo" onto its own row
@@ -673,6 +677,9 @@ function registerIpc(): void {
           // OS-level rename handles cross-directory moves atomically on the same filesystem.
           const { rename } = await import('fs/promises')
           await rename(srcPath, destPath)
+        } else if (provider.move) {
+          // S3/Wasabi: server-side copy + delete, no data through this machine.
+          await provider.move(srcPath, destPath, entry.kind, emit)
         } else if (entry.kind === 'file') {
           const { stream, size } = await provider.createReadStream(srcPath)
           await provider.writeFile(destPath, stream, size)
@@ -682,6 +689,7 @@ function registerIpc(): void {
           await moveDir(srcPath, destPath)
         }
 
+        emit(1, 1)
         log.info('fs', `Moved "${srcPath}" → "${destPath}"`)
       }
     }

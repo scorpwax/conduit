@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { FileEntry, TreeNode, FolderTreeResult, FolderContentsResult, VerifyResult, FileListColumnKey, FolderSizeResult } from '@shared/types'
+import type { FileEntry, TreeNode, FolderTreeResult, FolderContentsResult, VerifyResult, FileListColumnKey, FolderSizeResult, MoveProgress } from '@shared/types'
 import { BUILTIN_LOCAL_ID } from '@shared/builtin'
 import { computeMultipartPartSize } from '@shared/transferConstants'
 import type { PaneState } from '../store'
@@ -1302,11 +1302,11 @@ export function FileList({ pane, filter, folderSizes, setFolderSizes, fetchFolde
         <MoveToModal
           sourceConnectionId={pane.connectionId}
           entries={moveToEntry}
-          onMove={async (destConnectionId, destDir) => {
+          onMove={async (destConnectionId, destDir, moveId) => {
             if (!pane.connectionId) return
             const srcPaths = moveToEntry.map((e) => e.path)
             if (destConnectionId === pane.connectionId) {
-              await window.conduit.fs.moveToDir(pane.connectionId, srcPaths, destDir)
+              await window.conduit.fs.moveToDir(pane.connectionId, srcPaths, destDir, moveId)
             } else {
               await requestTransfer(pane.connectionId, destConnectionId, srcPaths, destDir, true)
             }
@@ -1446,13 +1446,21 @@ function formatSize(bytes: number): string {
 function MoveToModal({ sourceConnectionId, entries, onMove, onClose }: {
   sourceConnectionId: string
   entries: FileEntry[]
-  onMove: (destConnectionId: string, destDir: string) => Promise<void>
+  onMove: (destConnectionId: string, destDir: string, moveId: string) => Promise<void>
   onClose: () => void
 }): JSX.Element {
   const connections = useStore((s) => s.connections)
   const [destConnId, setDestConnId] = React.useState(sourceConnectionId)
   const [moving, setMoving] = React.useState(false)
   const [pickedPath, setPickedPath] = React.useState<string | null>(null)
+  const [progress, setProgress] = React.useState<MoveProgress | null>(null)
+  const moveIdRef = React.useRef<string>('')
+
+  React.useEffect(() => {
+    return window.conduit.fs.onMoveProgress((p) => {
+      if (p.moveId === moveIdRef.current) setProgress(p)
+    })
+  }, [])
 
   const destConn = connections.find((c) => c.id === destConnId) ?? connections[0]
   const crossConnection = destConnId !== sourceConnectionId
@@ -1461,8 +1469,10 @@ function MoveToModal({ sourceConnectionId, entries, onMove, onClose }: {
   async function handleMove(): Promise<void> {
     if (!pickedPath || !destConn) return
     setMoving(true)
+    setProgress(null)
+    moveIdRef.current = `move-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     try {
-      await onMove(destConn.id, pickedPath)
+      await onMove(destConn.id, pickedPath, moveIdRef.current)
     } catch (err) {
       void window.conduit.logs.write('error', 'fs', `Move failed: ${(err as Error).message}`)
     } finally {
@@ -1496,6 +1506,22 @@ function MoveToModal({ sourceConnectionId, entries, onMove, onClose }: {
       onClose={onClose}
       headerFooter={
         <>
+          {moving && !crossConnection && (() => {
+            const frac = progress && progress.total > 0
+              ? Math.min(1, ((progress.current - 1) + progress.done / progress.total) / progress.count)
+              : 0
+            const pct = Math.round(frac * 100)
+            return (
+              <div className="verify-progress" style={{ margin: '8px 16px 0' }}>
+                <div className="verify-progress-track">
+                  <div className="verify-progress-fill" style={{ width: `${pct}%` }} />
+                </div>
+                <span className="verify-progress-label">
+                  {progress ? `${progress.current}/${progress.count} · ${progress.name} · ${pct}%` : 'Starting…'}
+                </span>
+              </div>
+            )
+          })()}
           {pickedPath && (
             <div className="move-to-warning" style={{ margin: '0 16px 0' }}>
               <span className="material-symbols-outlined" style={{ fontSize: 16 }}>warning</span>

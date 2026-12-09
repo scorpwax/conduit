@@ -23,6 +23,7 @@ import type {
   UpdateInfo,
   VerifyItem,
   VerifyProgress,
+  MoveProgress,
   VerifyResult,
   FolderSizeResult,
   ColorLabel
@@ -103,8 +104,13 @@ const api = {
       connectionId: string,
       entries: Array<{ path: string; name: string; kind: 'file' | 'directory' }>
     ): Promise<void> => ipcRenderer.invoke(IPC.fsDuplicateEntries, { connectionId, entries }),
-    moveToDir: (connectionId: string, paths: string[], destDir: string): Promise<void> =>
-      ipcRenderer.invoke(IPC.fsMoveToDir, { connectionId, paths, destDir })
+    moveToDir: (connectionId: string, paths: string[], destDir: string, moveId?: string): Promise<void> =>
+      ipcRenderer.invoke(IPC.fsMoveToDir, { connectionId, paths, destDir, moveId }),
+    onMoveProgress: (cb: (p: MoveProgress) => void): (() => void) => {
+      const listener = (_e: unknown, p: MoveProgress): void => cb(p)
+      ipcRenderer.on(IPC.evtMoveProgress, listener)
+      return () => ipcRenderer.removeListener(IPC.evtMoveProgress, listener)
+    }
   },
   transfer: {
     checkConflicts: (req: TransferRequest): Promise<string[]> =>

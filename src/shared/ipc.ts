@@ -97,6 +97,7 @@ export const IPC = {
   evtSyncProgress: 'evt:sync:progress',
   evtUpdateAvailable: 'evt:update:available',
   evtVerifyProgress: 'evt:verify:progress',
+  evtMoveProgress: 'evt:fs:moveProgress',
   evtVerifyDone: 'evt:verify:done',
   evtSearchBatch: 'evt:search:batch',
   evtSearchProgress: 'evt:search:progress',
